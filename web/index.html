@@ -64,6 +64,24 @@ select{min-width:240px;max-width:100%}
   border:1px solid var(--rule);pointer-events:none;opacity:0;transition:opacity .4s;text-align:center}
 #hint.on{opacity:1}
 
+/* visually impaired mode: the switch, and the magnifier that follows the pointer over the map */
+.vi{display:flex;align-items:center;gap:9px;cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--ink2);
+    white-space:nowrap;user-select:none}
+.vi input{position:absolute;opacity:0;width:1px;height:1px}
+.vi .track{position:relative;width:30px;height:17px;border-radius:9px;background:var(--rs);border:1px solid var(--rule);
+    transition:background .15s;flex:none}
+.vi .track::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;
+    background:var(--ink2);transition:transform .15s,background .15s}
+.vi input:checked+.track{background:var(--accent);border-color:var(--accent)}
+.vi input:checked+.track::after{transform:translateX(13px);background:var(--bg)}
+.vi input:focus-visible+.track{outline:2px solid var(--hover);outline-offset:2px}
+.vi input:checked~.vi-l{color:var(--ink)}
+#lens{position:absolute;left:0;top:0;width:260px;height:260px;border-radius:50%;overflow:hidden;pointer-events:none;
+    display:none;z-index:3;background:var(--paper);border:3px solid var(--accent);
+    box-shadow:0 0 0 1px var(--bg),0 8px 28px rgba(0,0,0,.45)}
+#lens.on{display:block}
+#lens img{position:absolute;left:0;top:0;max-width:none;-webkit-user-drag:none}
+
 body.embed .bar{display:none}
 body.embed #ctl{top:8px;right:8px}
 @media (max-width:900px){
@@ -89,6 +107,9 @@ body.embed #ctl{top:8px;right:8px}
     <div><div class="hd">Routes</div><div class="pill-v" id="proutes">–</div></div>
     <div><div class="hd">Stations</div><div class="pill-v" id="pn">–</div></div>
   </div>
+  <label class="vi" title="Gives every route its own line pattern as well as its colour, and magnifies the map under the pointer">
+    <input type="checkbox" id="vi" role="switch"><span class="track" aria-hidden="true"></span><span class="vi-l">Visually impaired mode</span>
+  </label>
 </header>
 <div id="stage" tabindex="0" aria-label="Route map. Drag to pan, scroll or pinch to zoom, plus and minus keys to zoom, 0 for the whole map, S for the station.">
   <img id="m" alt="Route map" draggable="false">
@@ -100,7 +121,8 @@ body.embed #ctl{top:8px;right:8px}
     <button id="fs" title="Full screen" aria-label="Full screen">&#x26F6;</button>
     <a id="ext" href="#" target="_blank" rel="noopener" title="Open full size in a new tab" aria-label="Open full size in a new tab" style="display:none">&#x2197;</a>
   </div>
-  <div id="hint"></div>
+  <div id="lens" aria-hidden="true"><img id="li" alt="" draggable="false"></div>
+  <div id="hint" role="status"></div>
 </div>
 <script src="__MAPS_BASE__stations.js__STATIONS_V__"></script>
 <script>
@@ -140,11 +162,79 @@ function show(ev) {
   const k = parseInt(pg.value || "1", 10);
   if (s.value) {
     focusNext = k === 1 && r && r.hub ? r.hub : null;
-    m.src = MAPS + s.value + (k > 1 ? "_" + k : "") + ".svg";
+    load(MAPS + s.value + (k > 1 ? "_" + k : "") + ".svg");
     try { history.replaceState(null, "", "#" + s.value); } catch (e) {}
   }
 }
 pg.onchange = show; q.oninput = fill; s.onchange = show;
+
+// ---- visually impaired mode ----
+// Line patterns in the manner of TfL's black-and-white Tube map: each route keeps its colour and letter and also
+// gets its own pattern (dashed, cased, dotted, ladder...), on the map and on its legend sample alike, so routes
+// can be told apart without telling colours apart. Done here on the SVG as it loads, so the maps need no rebuild.
+const vi = document.getElementById("vi");
+let viOn = false, mapUrl = "", keepView = false, loadSeq = 0;
+try { viOn = localStorage.getItem("routes-vi") === "1"; } catch (e) {}
+if (/[?&]vi=1\b/.test(location.search)) viOn = true;
+vi.checked = viOn;
+const PATTERNS = [
+  null,                                                                     // solid
+  (e, w) => { under(e); e.setAttribute("stroke-dasharray", 3 * w + " " + 1.6 * w); },                  // dashed
+  (e, w) => twin(e, { stroke: "#fff", "stroke-width": 0.36 * w }),                                     // cased
+  (e, w) => { under(e); set(e, { "stroke-width": 1.2 * w, "stroke-linecap": "round", "stroke-dasharray": "0.01 " + 1.9 * w }); }, // dotted
+  (e, w) => { under(e); set(e, { "stroke-width": 0.38 * w });                                           // ladder
+              twin(e, { "stroke-width": w, "stroke-linecap": "butt", "stroke-dasharray": 0.4 * w + " " + 0.8 * w }); },
+  (e, w) => { under(e); e.setAttribute("stroke-dasharray", [2.6 * w, 0.6 * w, 0.6 * w, 0.6 * w].join(" ")); }, // dash-dot
+  (e, w) => twin(e, { stroke: "#fff", "stroke-width": 0.34 * w, "stroke-dasharray": w + " " + w }),   // white dashes inside
+  (e, w) => twin(e, { stroke: "#fff", "stroke-width": 0.44 * w, "stroke-linecap": "round", "stroke-dasharray": "0.01 " + 1.25 * w }), // white dots inside
+];
+function set(e, a) { for (const k in a) e.setAttribute(k, a[k]); return e; }
+function twin(e, a) { const c = set(e.cloneNode(false), a); e.after(c); return c; }
+function under(e) { const c = set(e.cloneNode(false), { stroke: "#fff" }); c.removeAttribute("stroke-dasharray"); e.before(c); }
+function patterned(text) {
+  const svg = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+  if (svg.nodeName !== "svg") return null;
+  // a route's colour is unique on its page; its badge (coloured disc, white letter) says which route it is
+  const which = new Map();
+  for (const c of svg.querySelectorAll("g > circle")) {
+    const t = c.nextElementSibling, l = t && t.nodeName === "text" ? t.textContent.trim() : "";
+    const col = (c.getAttribute("fill") || "").toLowerCase();
+    if (/^[A-Z]$/.test(l) && !which.has(col)) which.set(col, l.charCodeAt(0) - 65);
+  }
+  for (const e of [...svg.querySelectorAll("path, line")]) {
+    const i = which.get((e.getAttribute("stroke") || "").toLowerCase()), w = parseFloat(e.getAttribute("stroke-width"));
+    const p = i == null || !(w >= 4) ? null : PATTERNS[i % PATTERNS.length];
+    if (p) p(e, w);
+  }
+  return URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
+}
+const patternedCache = new Map();
+async function load(url) {
+  mapUrl = url;
+  const seq = ++loadSeq;
+  let src = url;
+  if (viOn) {
+    try {
+      if (!patternedCache.has(url)) {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(r.status);
+        patternedCache.set(url, patterned(await r.text()));
+      }
+      src = patternedCache.get(url) || url;
+    } catch (e) { src = url; }          // the plain map rather than none (e.g. opened from file://)
+  }
+  if (seq !== loadSeq) return;           // a newer map was asked for meanwhile
+  if (m.getAttribute("src") === src) { keepView = false; return; }
+  m.src = src;
+}
+vi.onchange = () => {
+  viOn = vi.checked;
+  try { localStorage.setItem("routes-vi", viOn ? "1" : "0"); } catch (e) {}
+  if (!viOn) hideLens();
+  if (mapUrl) { keepView = true; load(mapUrl); }
+  say(viOn ? "Visually impaired mode on · each route has its own line pattern · hover to magnify, [ and ] to change it"
+           : "Visually impaired mode off");
+};
 const h = location.hash.slice(1).split("~")[0];
 setTimeout(() => {      // after the declarations below
   fill();
@@ -174,7 +264,30 @@ function clamp() {
 function apply() {
   clamp(); m.style.width = W() + "px"; m.style.left = ox + "px"; m.style.top = oy + "px";
   stage.classList.toggle("zoomed", k > 1.001);
+  if (lensAt) lens_(lensAt[0], lensAt[1]);
 }
+
+// ---- the magnifier (visually impaired mode): a second copy of the map, LZ times larger, in a circle at the pointer ----
+const lens = document.getElementById("lens"), li = document.getElementById("li"), LR = 130;   // LR: half the lens
+let LZ = 2.5, lensAt = null;
+try { LZ = Math.min(6, Math.max(1.5, parseFloat(localStorage.getItem("routes-lz")) || 2.5)); } catch (e) {}
+function lens_(cx, cy) {
+  lensAt = [cx, cy];
+  const z = Math.max(1, Math.min(LZ, 24000 / W()));      // a cap on the copy's size: the browser draws all of it
+  li.style.width = W() * z + "px";
+  li.style.left = LR - (cx - ox) * z + "px"; li.style.top = LR - (cy - oy) * z + "px";
+  lens.style.transform = "translate(" + (cx - LR - 3) + "px," + (cy - LR - 3) + "px)";
+  lens.classList.add("on");
+}
+function hideLens() { lensAt = null; lens.classList.remove("on"); }
+stage.addEventListener("pointermove", e => {
+  if (!viOn || e.pointerType === "touch" || ptr.size || !ratio || e.target.closest("#ctl")) return hideLens();
+  const r = stage.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
+  if (cx < ox || cy < oy || cx > ox + W() || cy > oy + H()) return hideLens();   // off the map
+  lens_(cx, cy);
+});
+stage.addEventListener("pointerleave", hideLens);
+stage.addEventListener("pointerdown", hideLens);
 function fit() {
   sw = stage.clientWidth; sh = stage.clientHeight;
   if (!ratio) return;
@@ -194,6 +307,9 @@ function zoomAt(f, cx, cy) {
 }
 const mid = () => [stage.clientWidth / 2, stage.clientHeight / 2];
 m.onload = () => {
+  li.src = m.src;
+  if (keepView && ratio) { keepView = false; apply(); return; }   // the same map, restyled: stay where the reader was
+  keepView = false;
   m.style.width = "100px"; ratio = m.offsetHeight / m.offsetWidth || 1;
   hubNow = focusNext; toStation(hubNow);
   if (!seen()) say(embed ? "Drag to pan · Ctrl + scroll or pinch to zoom · ⤢ for the whole map"
@@ -243,6 +359,14 @@ stage.addEventListener("keydown", e => {
   else if (e.key === "s" || e.key === "S") toStation(hubNow);
   else if (e.key.startsWith("Arrow")) { const d = 60; ox += e.key === "ArrowLeft" ? d : e.key === "ArrowRight" ? -d : 0; oy += e.key === "ArrowUp" ? d : e.key === "ArrowDown" ? -d : 0; apply(); }
   else return;
+  e.preventDefault();
+});
+document.addEventListener("keydown", e => {       // [ and ]: less or more magnification, wherever focus is
+  if (!viOn || (e.key !== "[" && e.key !== "]") || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  LZ = Math.min(6, Math.max(1.5, LZ * (e.key === "]" ? 1.25 : 0.8)));
+  try { localStorage.setItem("routes-lz", LZ); } catch (er) {}
+  if (lensAt) lens_(lensAt[0], lensAt[1]);
+  say("Magnifier " + LZ.toFixed(1) + "×");
   e.preventDefault();
 });
 document.getElementById("zi").onclick = () => zoomAt(1.5, ...mid());
