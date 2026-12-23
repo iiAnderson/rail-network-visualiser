@@ -76,7 +76,7 @@ select{min-width:240px;max-width:100%}
 .vi input:checked+.track::after{transform:translateX(13px);background:var(--bg)}
 .vi input:focus-visible+.track{outline:2px solid var(--hover);outline-offset:2px}
 .vi input:checked~.vi-l{color:var(--ink)}
-#lens{position:absolute;left:0;top:0;width:260px;height:260px;border-radius:50%;overflow:hidden;pointer-events:none;
+#lens{position:absolute;left:0;top:0;width:390px;height:390px;border-radius:50%;overflow:hidden;pointer-events:none;
     display:none;z-index:3;background:var(--paper);border:3px solid var(--accent);
     box-shadow:0 0 0 1px var(--bg),0 8px 28px rgba(0,0,0,.45)}
 #lens.on{display:block}
@@ -268,7 +268,7 @@ function apply() {
 }
 
 // ---- the magnifier (visually impaired mode): a second copy of the map, LZ times larger, in a circle at the pointer ----
-const lens = document.getElementById("lens"), li = document.getElementById("li"), LR = 130;   // LR: half the lens
+const lens = document.getElementById("lens"), li = document.getElementById("li"), LR = 195;   // LR: half the lens
 let LZ = 2.5, lensAt = null;
 try { LZ = Math.min(6, Math.max(1.5, parseFloat(localStorage.getItem("routes-lz")) || 2.5)); } catch (e) {}
 function lens_(cx, cy) {
