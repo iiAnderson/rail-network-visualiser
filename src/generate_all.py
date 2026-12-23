@@ -38,6 +38,16 @@ def rank_stations(data):
     return {c: n / slots / 2 for c, n in calls.items()}
 
 
+def set_window(lo, hi):
+    """Count calls from hour lo up to hour hi. Modules that imported WINDOW by name hold their own copy, so
+    every loaded one is updated; set before the pool forks."""
+    import sys
+    assert 0 <= lo < hi <= 24, "window must be within 0-24"
+    for m in list(sys.modules.values()):
+        if getattr(m, "WINDOW", None) is not None and m.__name__ != __name__:
+            m.WINDOW = (lo, hi)
+
+
 def work(crs):
     started = time.time()
     try:
@@ -65,11 +75,26 @@ HUB_BOX = re.compile(r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height
 VIEWBOX = re.compile(r'viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"')
 
 
+_HUB_AT = {}   # (path, mtime) -> result: write_selector runs after every station, so without this a build re-reads
+               # every SVG drawn so far each time (quadratic; hours for ~2,700 stations)
+
+
 def hub_at(out, crs):
     """Where the station itself is on its map: [x, y] as fractions of the drawing, and the drawing's width in map
     units, so the viewer can open zoomed in on it. Read from the SVG (the hub is the one box drawn with rx=15)."""
+    path = os.path.join(out, crs + ".svg")
     try:
-        head = open(os.path.join(out, crs + ".svg")).read()
+        key = (path, os.path.getmtime(path))
+    except OSError:
+        return None
+    if key not in _HUB_AT:
+        _HUB_AT[key] = _read_hub_at(path)
+    return _HUB_AT[key]
+
+
+def _read_hub_at(path):
+    try:
+        head = open(path).read()
     except OSError:
         return None
     vb, hb = VIEWBOX.search(head), HUB_BOX.search(head)
@@ -128,8 +153,12 @@ def main():
     ap.add_argument("--engine", choices=[e[0] for e in hm.ENGINES], default="old",
                     help="evidence: take stations between two stops from other services' calling patterns, then the PDF")
     ap.add_argument("--single", action="store_true", help="one page per station with every service pattern on it")
+    ap.add_argument("--window", default=None, metavar="FROM-TO",
+                    help="hours of the day whose calls count, e.g. 6-23 (default %d-%d)" % base.WINDOW)
     a = ap.parse_args()
 
+    if a.window:
+        set_window(*(int(h) for h in a.window.split("-")))
     SINGLE = a.single
     hm.set_engine(hm.engine(a.engine))
     OUT = os.path.abspath(a.out)

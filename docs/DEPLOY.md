@@ -46,7 +46,7 @@ private): an entry in the Visualisations list in `site/index.html` and one in `s
    tools/site.sh build
    ```
 
-   About 15 minutes for ~1,300 stations on 6 workers. It builds into `maps_single.new/` and swaps it into
+   About 30 minutes for ~2,700 stations on 6 workers (the big hubs take most of it). It builds into `maps_single.new/` and swaps it into
    `maps_single/` only if every station drew and the set is complete; the previous set is kept in
    `maps_single.prev/` and the run log in `maps_single.log`. Review locally:
    `open maps_single/index.html#CLJ`.

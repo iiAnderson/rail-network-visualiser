@@ -11,6 +11,8 @@ FROM (
     array_join(transform(filter(stops, s -> s.arr_sched IS NOT NULL OR s.dep_sched IS NOT NULL), s -> coalesce(s.dep_sched, s.arr_sched)), ',') AS times
   FROM normalised_v1
   WHERE year = '{{YEAR}}' AND ({{PARTITIONS}})
-    AND passenger = true AND cancellation_status = 'ran'
+    AND passenger = true
+    -- a partially cancelled train still ran its timetabled pattern; dropping it loses whole lines on disrupted days
+    AND cancellation_status IN ('ran', 'partially_cancelled')
 )
 GROUP BY toc, pattern, times

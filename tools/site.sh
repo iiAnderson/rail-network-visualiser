@@ -44,7 +44,7 @@ build() {
   # does not linger as a stale map and a failed run leaves the last good set in place.
   local NEW="$MAPS.new"
   rm -rf "$NEW"
-  "$PY" src/generate_all.py --engine blocks --single --top 5000 \
+  "$PY" src/generate_all.py --engine blocks --single --top 5000 --min-tph 0.1 \
       --patterns "$D/national_patterns_days.csv" --tiplocs "$D/tiplocs.csv" --network "$D/nr_schematic.json" \
       ${WORKERS:+--workers "$WORKERS"} --out "$NEW" | tee "$MAPS.log"
   check "$NEW"
