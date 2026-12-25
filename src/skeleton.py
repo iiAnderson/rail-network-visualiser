@@ -2,7 +2,8 @@
 
 A corridor is a maximal chain of stations that every route passes in the same order: each inner station has
 exactly two neighbours in the station graph. Junctions are the stations with any other number of neighbours,
-plus the hub. A corridor may join a junction to itself (a balloon loop) and two corridors may join the same
+the stations where two lines meet but no route runs from one to the other (Liverpool Lime Street, reached from
+Manchester by two lines: as one corridor they were laid out as a single line folded flat), plus the hub. A corridor may join a junction to itself (a balloon loop) and two corridors may join the same
 two junctions (a loop with no station of its own in between). Corridors whose edges lie on a cycle belong to
 a block (see loops.blocks); the others are tree corridors and are drawn as spokes.
 
@@ -56,7 +57,8 @@ class Skeleton:
         for i, bl in enumerate(loops.blocks(edges)):
             for e in bl:
                 self.block_of_edge[frozenset(e)] = i
-        self.nodes = {v for v, nb in self.adj.items() if len(nb) != 2} | {hub}
+        through = {b for r in routes for a, b, c in zip(r["path"], r["path"][1:], r["path"][2:]) if a != c}
+        self.nodes = {v for v, nb in self.adj.items() if len(nb) != 2 or v not in through} | {hub}
         self.corridors = []
         self.ends = collections.defaultdict(list)
         used = set()

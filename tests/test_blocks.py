@@ -40,12 +40,14 @@ def test_balloon_loop_and_parallel_corridors():
           "p": (3000, 0), "q1": (2500, 300), "q2": (2500, -300)}
     rs = routes_of(["h", "j", "k1", "k2", "k3", "j"], ["h", "j", "q1", "p"], ["h", "j", "q2", "p"])
     sk = skeleton.Skeleton(rs, "h", xy)
-    # p has two neighbours, so the two ways to it form one balloon corridor from j back to j
-    assert sk.nodes == {"h", "j"}
-    balloons = sorted((c["stations"] for c in sk.corridors if c["a"] == "j" and c["b"] == "j"), key=len)
-    assert balloons == [["j", "k1", "k2", "k3", "j"], ["j", "q1", "p", "q2", "j"]] or \
-        balloons == [["j", "k3", "k2", "k1", "j"], ["j", "q2", "p", "q1", "j"]] or len(balloons) == 2
-    assert len(sk.ends["j"]) == 5   # h-j, and each balloon twice
+    # p has two neighbours, but both routes end there and none runs through: two corridors meet at p (Liverpool Lime
+    # Street, from Manchester by two lines), not one corridor from j back to j folded flat.  The balloon k1-k2-k3,
+    # which a route does run round, stays one corridor
+    assert sk.nodes == {"h", "j", "p"}
+    balloons = [c["stations"] for c in sk.corridors if c["a"] == "j" and c["b"] == "j"]
+    assert len(balloons) == 1 and set(balloons[0]) == {"j", "k1", "k2", "k3"}
+    assert sorted(c["stations"][1] for c in sk.corridors if {c["a"], c["b"]} == {"j", "p"}) == ["q1", "q2"]
+    assert len(sk.ends["j"]) == 5   # h-j, the balloon twice, and the two ways to p
     # with a line beyond p, p becomes a junction and the two ways to it are two corridors between j and p
     rs2 = rs + routes_of(["h", "j", "q1", "p", "x"])
     rs2[-1]["id"] = "D"
