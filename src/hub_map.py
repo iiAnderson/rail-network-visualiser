@@ -84,11 +84,13 @@ PDF_FILTER = False    # insert stations other routes call at between two stops, 
 EVIDENCE_DETOUR = 1.45  # an evidence chain longer than this times the straight line is another line (see evidence_chain)
 EVIDENCE_PASSES = 4     # passes of refine_by_evidence (a stretch filled in from another route can fill in a third)
 MERGE_SLACK = 0.03      # two stopping patterns between the same stations are one line if merged they are this close to as direct
+SOON = 3                  # how many of its next stops a train is checked against (expand_via_pdf)
+ON_THE_WAY = 1.08         # a station is on the way if passing it makes the hop at most this much longer
 OFF_LINE_RATIO = 0.22  # (a station is off the line by more than this share of the hop ...
 OFF_LINE_MIN = 900.0   # ... and by more than this many metres)
 
 
-def evidence_chain(seqs, pos, k, a, c, xy=None):
+def evidence_chain(seqs, pos, k, a, c, xy=None, loops=False):
     """The stations between a and c that another route's timetable calls at, if any: real calling patterns are
     better evidence of the line a train takes than the PDF graph. A chain is judged whole by how direct it is
     (its length over the straight line, chain_ratio): one longer than EVIDENCE_DETOUR is another line that also
@@ -97,9 +99,16 @@ def evidence_chain(seqs, pos, k, a, c, xy=None):
     seqs[j]: the stations of route j (its stops, or later its whole path); pos[j]: station -> index in seqs[j]."""
     cands = []
     for j, seq in enumerate(seqs):
-        if j == k or a not in pos[j] or c not in pos[j] or len(pos[j]) != len(seq):
-            continue   # (a route that calls at a station twice is a loop: its stretches are not a corridor)
+        if j == k or a not in pos[j] or c not in pos[j]:
+            continue
         i, m = pos[j][a], pos[j][c]
+        if len(pos[j]) != len(seq):
+            if not loops:
+                continue   # a path still being filled in that repeats a station is no evidence of a corridor
+            # real stops (loops=True): a loop service passes some stations twice: the shortest of its stretches between the two (the Kingston
+            # loop is the only train that calls at every station from Putney to Richmond)
+            i, m = min(((x, y) for x, s in enumerate(seq) if s == a for y, t in enumerate(seq) if t == c),
+                       key=lambda xy_: abs(xy_[0] - xy_[1]))
         if abs(i - m) < 2:
             continue
         sub = seq[i:m + 1] if i < m else seq[m:i + 1][::-1]
@@ -120,14 +129,26 @@ def chain_ratio(xy, chain):
 
 
 def off_line(xy, a, c, b):
-    """True if b, inserted between a and c, lies far to the side of the line from a to c: the PDF graph can
+    """True if b, inserted between a and c, lies far to the side of the line from a to c, or beyond its ends: the PDF graph can
     link two stations the long way round (Clapham Junction to Vauxhall via Balham) and the train does not
     pass the stations on that detour. Stations without coordinates are kept."""
     if a not in xy or c not in xy or b not in xy:
         return False
     L = math.hypot(xy[c][0] - xy[a][0], xy[c][1] - xy[a][1]) or 1.0
     perp = abs((xy[b][0] - xy[a][0]) * (xy[c][1] - xy[a][1]) - (xy[b][1] - xy[a][1]) * (xy[c][0] - xy[a][0])) / L
-    return perp > OFF_LINE_MIN and perp > OFF_LINE_RATIO * L
+    along = ((xy[b][0] - xy[a][0]) * (xy[c][0] - xy[a][0]) + (xy[b][1] - xy[a][1]) * (xy[c][1] - xy[a][1])) / L
+    past = max(-along, along - L)   # beyond either end (West Ealing to Ealing Broadway via Acton Main Line)
+    off = max(perp, past)
+    return off > OFF_LINE_MIN and off > OFF_LINE_RATIO * L
+
+
+def on_the_way(xy, a, b, c):
+    """True if b lies between a and c: short of c, and going by it adds next to nothing. False without coordinates."""
+    if not all(s in xy for s in (a, b, c)):
+        return False
+    if (xy[c][0] - xy[b][0]) * (xy[c][0] - xy[a][0]) + (xy[c][1] - xy[b][1]) * (xy[c][1] - xy[a][1]) <= 0:
+        return False
+    return chain_ratio(xy, [a, b, c]) <= ON_THE_WAY
 
 
 def expand_via_pdf(routes, nr, data):
@@ -147,14 +168,22 @@ def expand_via_pdf(routes, nr, data):
     for k, r in enumerate(routes):
         seq = r["seq"]
         out = [seq[0]]
-        for c in seq[1:]:
+        loop = len(set(seq)) != len(seq)
+        for i, c in enumerate(seq[1:], 1):
             a = out[-1]
-            chain = evidence_chain([o["seq"] for o in routes], pos, k, a, c, data.xy) if PDF_FILTER else None
+            # a train does not pass its next few stops on the way to this one, unless they really lie on the way
+            # (Hampden Park, before and after the reversal at Eastbourne): given Edinburgh between Inverkeithing and
+            # Haymarket, it would run out to Haymarket and back. Stops much later it may pass (out by Mortlake, round
+            # by Hounslow and home by Barnes and Putney, which it also ran through on the way out)
+            later = {b for b in seq[i + 1:i + 1 + SOON] if not on_the_way(data.xy, a, b, c)} if PDF_FILTER and not loop else set()
+            last = None if PDF_FILTER and len(seq) - 1 > i + SOON else seq[-1]
+            chain = evidence_chain([o["seq"] for o in routes], pos, k, a, c, data.xy, loops=True) if PDF_FILTER else None
+            if chain and later & set(chain[1:-1]):
+                chain = None
             if chain:   # another service really calls at these stations between a and c: take them all (dropping
                 # some would join the ones kept by a line that is not there). A loop service (one that calls
                 # somewhere twice) really does pass some stations twice, so it takes the chain whole.
-                loop = len(set(seq)) != len(seq)
-                out += [cc for cc in chain[1:-1] if loop or (cc not in out and cc != c and cc != seq[-1])]
+                out += [cc for cc in chain[1:-1] if loop or (cc not in out and cc != c and cc != last)]
             elif a in node_of and c in node_of:
                 p = nr.path(node_of[a], node_of[c])
                 if p and detour(nr, p) > DETOUR_MAX:
@@ -162,7 +191,7 @@ def expand_via_pdf(routes, nr, data):
                 if p and len(p) < 70:
                     for n in p[1:-1]:
                         cc = crs_of.get(n)
-                        if cc and cc not in out and cc != c and cc != seq[-1] and not (PDF_FILTER and off_line(data.xy, a, c, cc)):
+                        if cc and cc not in out and cc not in later and cc != c and cc != last and not (PDF_FILTER and off_line(data.xy, a, c, cc)):
                             out.append(cc)
             out.append(c)
         r["path"] = out
@@ -269,11 +298,12 @@ def close_triangles(routes, data):
         changed = False
         for r in routes:
             out = [r["path"][0]]
-            for c in r["path"][1:]:
+            for i, c in enumerate(r["path"][1:], 1):
                 a = out[-1]
+                soon = [b for b in r["path"][i + 1:i + 1 + SOON] if not on_the_way(xy, a, b, c)] if PDF_FILTER else ()
                 if a in xy and c in xy:
-                    for b in edges[a] & edges[c]:
-                        if b in xy and b not in out and b != c and b != r["path"][-1] \
+                    for b in sorted(edges[a] & edges[c]):   # (sorted: a set's order differs from run to run)
+                        if b in xy and b not in out and b not in soon and b != c and b != r["path"][-1] \
                                 and dist(a, b) + dist(b, c) <= 2.0 * dist(a, c) and between(a, b, c):
                             out.append(b)
                             changed = True
@@ -522,6 +552,66 @@ def render(data, hub, routes, spacing, hub_gap=80.0, loops=True, omitted=()):
     return draw_scene(data, hub, routes, scene, spacing, omitted)
 
 
+DOT_ON_LINE_WEIGHT = 3                       # what a dot left on a foreign line costs in hard() and failures
+FOREIGN_CLEAR = DOT_R + LINE_W / 2 + 1.0   # a dot this close to a line's centre touches it
+SLIDE_STEP, SLIDE_GAP = 2.0, 18.0           # how finely a station slides, and how near its neighbours it may go
+
+
+def foreign_dots(routes, dots, route_line):
+    """Stop dots that touch the drawn line of a route that does not pass the station: such a dot reads as a stop on
+    that route. Measured on the lines as drawn (curves and lanes), not on the straight edges between stations.
+    Returns [(station, dot's route, foreign route)]."""
+    passes = collections.defaultdict(set)
+    for r in routes:
+        for n in r["draw"]:
+            passes[n].add(r["id"])
+    out = []
+    for rid, n, pt in dots:
+        p = Point(pt)
+        for other, lss in route_line.items():
+            if other in passes[n]:
+                continue
+            if any(ls.distance(p) < FOREIGN_CLEAR for ls in lss):
+                out.append((n, rid, other))
+    return out
+
+
+def slide_off_foreign_lines(routes, dots, route_line, scene, hub):
+    """Move stations whose dots touch a foreign route's line (foreign_dots) along their own straight stretch of
+    line to the nearest spot where every dot is clear and none comes near another station's dots. Only a station
+    with two drawn neighbours in a straight line is moved, so no line changes shape: the station, its dots and
+    its label move, nothing else. Returns new positions {station: point}; empty if nothing could be moved."""
+    P = scene["P"]
+    adj = collections.defaultdict(set)
+    for a, b in scene["lanes"]:
+        adj[a].add(b)
+        adj[b].add(a)
+    moved = {}
+    for n in dict.fromkeys(x[0] for x in foreign_dots(routes, dots, route_line)):
+        if n == hub or n.startswith("j:") or len(adj[n]) != 2:
+            continue
+        a, b = sorted(adj[n])
+        t1, t2 = unit(P[a], P[n]), unit(P[n], P[b])
+        if abs(t1[0] * t2[1] - t1[1] * t2[0]) > 1e-3 or t1[0] * t2[0] + t1[1] * t2[1] < 0:
+            continue    # a bend or a turn-back at the station: moving it would reshape the lines
+        own = [d for d in dots if d[1] == n]
+        others = [Point(d[2]) for d in dots if d[1] != n]
+        passes = {r["id"] for r in routes if n in r["draw"]}
+        foreign = [ls for rid, lss in route_line.items() if rid not in passes for ls in lss]
+        lo = -math.dist(P[a], P[n]) + SLIDE_GAP
+        hi = math.dist(P[n], P[b]) - SLIDE_GAP
+        steps = sorted((k * SLIDE_STEP for k in range(int(lo / SLIDE_STEP), int(hi / SLIDE_STEP) + 1)), key=abs)
+        for s in steps:
+            if s == 0:
+                continue
+            pts = [Point(add(d[2], t2, s)) for d in own]
+            if all(ls.distance(p) >= FOREIGN_CLEAR for ls in foreign for p in pts) \
+                    and all(p.distance(q) >= DOT_GAP for p in pts for q in others):
+                moved[n] = add(P[n], t2, s)
+                break
+    return moved
+
+
 def draw_scene(data, hub, routes, scene, spacing, omitted=()):
     """Draw routes whose draw-node lists, lane offsets and positions are decided: dots, interchange capsules,
     labels, the rule report and the SVG. The tree layout (render) and the block layout (block_render) both
@@ -599,6 +689,12 @@ def draw_scene(data, hub, routes, scene, spacing, omitted=()):
                 best = q
         if best is not None:
             dots[i] = (rid, n, (best.x, best.y))
+    # a dot on a line its train does not run on reads as a stop on that line: slide the station clear, then draw
+    # again with the new positions (once: what cannot be moved is reported as dot_on_line)
+    if not scene.get("slid"):
+        moved = slide_off_foreign_lines(routes, dots, route_line, scene, hub)
+        if moved:
+            return draw_scene(data, hub, routes, dict(scene, P={**P, **moved}, slid=True), spacing, omitted)
     # an interchange is drawn where its bundle runs straight: on the busiest drawn edge at the station, as close to
     # the station as every stopping route on that edge is straight (not in the curve of a junction, where the lanes
     # cross the station's own position at scattered points). Its dots go where the routes cross that cross-section,
@@ -730,6 +826,21 @@ def draw_scene(data, hub, routes, scene, spacing, omitted=()):
         c, s_ = math.cos(th), math.sin(th)
         obstacles.append(Polygon([(cx_ + x * c - y * s_, cy_ + x * s_ + y * c)
                                   for x, y in [(-ht, -hw), (ht, -hw), (ht, hw), (-ht, hw)]]).buffer(3))
+    if LAYOUT == "blocks":
+        # a route that ends at an interchange ends at its dot: the capsule may sit short of the station's own
+        # position, and the line would poke out beyond it
+        at_dot = {(rid, n): pt for rid, n, pt in dots if n in caps}
+        ends = {r["id"]: (r["draw"][0], r["draw"][-1]) for r in routes}
+        for i, (rid, d, pts) in enumerate(paths):
+            first, last = ends[rid]
+            if math.dist(pts[0], P[hub]) > math.dist(pts[-1], P[hub]):     # runs in to the hub: starts at an end
+                q = at_dot.get((rid, first))
+                if q and len(pts) > 2 and LineString(pts[:2]).distance(Point(q)) < 0.5:
+                    paths[i] = (rid, "M%s %s" % (f(q[0]), f(q[1])) + d[d.index(" L"):], [q] + pts[1:])
+            else:
+                q = at_dot.get((rid, last))
+                if q and len(pts) > 2 and LineString(pts[-2:]).distance(Point(q)) < 0.5:
+                    paths[i] = (rid, d[:d.rindex("L")] + "L%s %s" % (f(q[0]), f(q[1])), pts[:-1] + [q])
     for _, _, (x, y) in dots:
         obstacles.append(Point(x, y).buffer(5))
     for end, lst in end_leaf.items():
@@ -897,7 +1008,7 @@ def draw_scene(data, hub, routes, scene, spacing, omitted=()):
         w = max([abs(v) for ab, o in ext.items() if n in ab for v in o] + [0.0])
         return max(w + PITCH / 2 + 5, caps[n][3], caps[n][4]) + 10
     centres = [(Point(P[hub]), hub_r * 1.5)] + [(Point(P[n]), zone(n)) for n in caps]
-    crossings = junction_crossings = 0
+    crossings = junction_crossings = all_crossings = 0
     ids = list(lines)
     for i, a in enumerate(ids):
         for b in ids[i + 1:]:
@@ -910,6 +1021,8 @@ def draw_scene(data, hub, routes, scene, spacing, omitted=()):
                         continue
                     for p in ([x] if x.geom_type == "Point" else
                               [g for g in getattr(x, "geoms", []) if g.geom_type == "Point"]):
+                        if p.distance(centres[0][0]) > centres[0][1]:
+                            all_crossings += 1
                         if all(p.distance(c) > rad for c, rad in centres):
                             if any(p.distance(c) <= rad for c, rad in junction_centres):
                                 junction_crossings += 1     # at a junction of the drawn graph: allowed, but reported
@@ -935,19 +1048,14 @@ def draw_scene(data, hub, routes, scene, spacing, omitted=()):
             if area > 60:
                 branch_overlap += 1
                 where.setdefault("branch", []).append((a_, b_, round(area)))
-    incident = collections.defaultdict(set)
-    for ab, _, _ in edge_geoms:
-        for n in ab:
-            incident[n].add(ab)
-    dot_on_line = 0
-    for n in {d[1] for d in dots}:
-        near_nodes = {x for ab in incident[n] for x in ab} | {"j:" + n}
-        for ab, ls, w in edge_geoms:
-            if ab[0] in near_nodes or ab[1] in near_nodes:
-                continue
-            if ls.distance(Point(P[n])) < w - 1:
-                dot_on_line += 1
-                where["dots"].append((data.names.get(n, n), "on a line", ab))
+    # a station whose dot touches the drawn line of a route that does not pass it (one per station, however many
+    # dots and lines): what slide_off_foreign_lines could not move
+    on_line = collections.defaultdict(set)
+    for n, _rid, other in foreign_dots(routes, dots, route_line):
+        on_line[n].add(other)
+    dot_on_line = len(on_line)
+    for n, others in on_line.items():
+        where["dots"].append((data.names.get(n, n), "on a line", tuple(sorted(others))))
     # a stop dot must sit on its own route's line: off it, the dot says the train stops somewhere it does not run
     dot_off_route = 0
     where["off_route"] = []
@@ -960,8 +1068,10 @@ def draw_scene(data, hub, routes, scene, spacing, omitted=()):
     report = {"routes": len(routes), "loops": n_loops, "retrace": retrace, "stubs": stubs, "dot_overlap": dot_overlap, "label_collision": int(label_fail),
               "crossings": crossings, "junction_crossings": junction_crossings, "branch_overlap": branch_overlap, "dot_on_line": dot_on_line,
               "dot_off_route": dot_off_route, "leader_lines": len(leaders)}
+    if LAYOUT == "blocks":
+        report["capsule_crossings"] = all_crossings - crossings - junction_crossings
     # every rule failure counts fully; each leader line (a label that could not sit by its dots) counts a little
-    failures = dot_overlap + int(label_fail) + crossings + 0.5 * junction_crossings + branch_overlap + dot_on_line + dot_off_route + retrace + 0.15 * len(leaders) + (stubs if STUB_METRIC else 0)
+    failures = dot_overlap + int(label_fail) + crossings + 0.5 * junction_crossings + branch_overlap + DOT_ON_LINE_WEIGHT * dot_on_line + dot_off_route + retrace + 0.15 * len(leaders) + (stubs if STUB_METRIC else 0)
 
     # ---- svg
     xs = [p[0] for p in P.values()] + [q.bounds[0] for q in placed] + [q.bounds[2] for q in placed]
@@ -1055,10 +1165,11 @@ def fold_stubs(routes, P):
 
 def hard(rep):
     """Rule failures that count fully (leader lines are only a mild charge)."""
-    # a route turning back on itself is the defect that misleads most, so it counts double
-    return (sum(rep.get(k, 0) for k in ("dot_overlap", "label_collision", "crossings", "branch_overlap", "dot_on_line",
+    # a route turning back on itself is the defect that misleads most, so it counts double; a stop dot on a line
+    # its train does not run on says a train stops where it does not, so it counts three times
+    return (sum(rep.get(k, 0) for k in ("dot_overlap", "label_collision", "crossings", "branch_overlap",
                                         "dot_off_route"))
-            + 2 * rep["retrace"] + 0.5 * rep.get("junction_crossings", 0)
+            + DOT_ON_LINE_WEIGHT * rep.get("dot_on_line", 0) + 2 * rep["retrace"] + 0.5 * (rep.get("junction_crossings", 0) + rep.get("capsule_crossings", 0))
             + (STUB_WEIGHT * rep.get("stubs", 0) if STUB_METRIC else 0))
 
 

@@ -171,8 +171,12 @@ compass directions in their real angular order; a linear program places the junc
 corridor segments so every cycle closes and every corridor fits its stations, with separation constraints
 added where two corridors come too close; stations are spaced along their corridor; the bridges hang off
 as spokes exactly as the tree engine draws them. Routes walk their real stations, so a fold-back is only
-ever a real reversal in the timetable. Lanes on a corridor are ordered by where each route goes after the
-far junction (then where it came from), and a crossing inside a junction counts half (`junction_crossings`).
+ever a real reversal in the timetable. Two routes that share track get one left/right decision for the whole
+stretch they share (`block_render.LaneOrder`), taken from how they part at its ends as drawn, so they change
+sides at most once and only when the ends demand it. Bundles are then shifted sideways where re-centring one
+would cut across its neighbours at a junction (`settle_shifts`), but not at the price of the main line sidestepping where it runs straight on (`wobbles`
+counts the routes that do). A crossing inside a junction or under an
+interchange capsule counts half (`junction_crossings`, `capsule_crossings`).
 
 ```bash
 python src/hub_map.py VIC CLJ --engine blocks --mode all --patterns ... --tiplocs ... --network ...

@@ -27,7 +27,7 @@ python tools/toy_station.py vic blocks      # invented network, no data; writes 
 ```
 
 Judge a map by its rule report (`retrace`, `stubs`, `crossings`, `junction_crossings`, `label_collision`,
-`dot_on_line`) and by eye. `hub_map.hard()` is the score the route picker and the engine comparison use.
+`capsule_crossings`, `wobbles`, `dot_on_line`) and by eye. `hub_map.hard()` is the score the route picker and the engine comparison use.
 
 ## Current state (2026-11-04)
 
@@ -41,7 +41,7 @@ is not there and a fake loop. The evidence step (`hub_map.expand_via_pdf`) judge
 refills paths from other routes' paths (`refine_by_evidence`), merges two stopping patterns of one line
 (`merge_stopping_patterns`), and lets loop services pass a station twice. Check a new oddity's paths first.
 
-Known gaps: Leeds keeps 2 turn-backs and 4 stubs; some tph labels float off their station; the block direction
+Known gaps: some tph labels float off their station; the block direction
 cache key ignores spacing, so a layout depends on the spacings tried before it.
 
 ## Publishing

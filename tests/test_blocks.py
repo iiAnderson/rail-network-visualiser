@@ -153,3 +153,123 @@ def test_every_stop_dot_sits_on_its_route(tmp_path, monkeypatch):
         for engine in ("blocks", "old"):
             rep = build(data, hub, engine, monkeypatch)[3]
             assert rep["dot_off_route"] == 0, (net, engine, rep["where"]["off_route"])
+
+
+# ---------------------------------------------------------------- lanes at junctions
+import block_render  # noqa: E402
+
+
+def lane_order(paths, P, depth):
+    rs = [{"id": chr(65 + i), "draw": p.split()} for i, p in enumerate(paths)]
+    return block_render.LaneOrder(rs, P, "h", depth)
+
+
+def test_route_that_turns_first_is_on_the_side_it_turns_to():
+    """Craven Arms: one line turns right at the junction, the other goes straight on and turns right later. Both
+    next turns are the same angle; the one that turns first must still be the right-hand lane."""
+    P = dict(h=(0, 0), j=(0, 100), a=(-100, 200), b=(0, 200), c=(-100, 300))
+    lo = lane_order(["h j b c", "h j a"], P, dict(h=0, j=1, a=2, b=2, c=3))
+    assert lo.order(["A", "B"], [("h", "j")]) == ["A", "B"]
+
+
+def test_routes_free_at_both_ends_keep_their_sides_when_a_corridor_runs_the_other_way():
+    """Barry and Bridgend: two routes together to their ends swapped sides at each corridor whose direction
+    (away from the hub) was opposite to the last one's."""
+    P = dict(h=(0, 0), j=(0, 100), k=(0, 200), m=(0, 300))
+    lo = lane_order(["h j k m", "h j k m", "m k j h"], P, dict(h=0, j=1, k=2, m=3))
+    out = lo.order(["A", "B", "C"], [("j", "k")])
+    assert lo.order(["A", "B", "C"], [("k", "j")]) == out[::-1]
+    assert lo.order(["A", "B", "C"], [("k", "m")]) == out
+
+
+def test_unavoidable_crossing_happens_once():
+    """Two routes whose ends demand opposite sides cross at one end of their run, not at a corridor in between."""
+    P = dict(h=(0, 0), s=(-100, 0), t=(100, 0), j=(0, 100), k=(0, 200), x=(-100, 300), y=(100, 300))
+    # A comes from the left as seen going down the page and leaves to the other side; so does B
+    lo = lane_order(["h s j k x", "h t j k y"], P, dict(h=0, s=1, t=1, j=2, k=3, x=4, y=4))
+    a = lo.side("A", "B", ("j", "k"))
+    assert lo.side("B", "A", ("j", "k"))[0] == -a[0] and lo.side("A", "B", ("k", "j"))[0] == -a[0]
+
+
+def test_a_later_stop_is_not_passed_on_the_way_to_an_earlier_one():
+    """Edinburgh: a train calling at Inverkeithing, Haymarket, Edinburgh was given Edinburgh before Haymarket
+    from another train's stops, and ran out to Haymarket and back."""
+    xy = dict(ink=(0, 1000), edb=(300, 0), hym=(0, 0), ber=(2000, 0))
+
+    class Data:
+        names = {}
+
+    class NoNetwork:
+        def match(self, *a):
+            return None
+    Data.xy = xy
+    routes = [{"id": "A", "seq": ["ink", "hym", "edb", "ber"]}, {"id": "B", "seq": ["ink", "edb", "hym"]}]
+    hm.with_engine(hm.engine("blocks"), lambda: hm.expand_via_pdf(routes, NoNetwork(), Data))
+    assert routes[0]["path"] == ["ink", "hym", "edb", "ber"]
+
+
+def test_station_beyond_the_next_stop_is_off_the_line():
+    xy = dict(wea=(0, 0), eal=(1000, 0), act=(3000, 100), mid=(500, 50))
+    assert hm.off_line(xy, "wea", "eal", "act") and hm.off_line(xy, "eal", "wea", "act")
+    assert not hm.off_line(xy, "wea", "eal", "mid")
+
+
+class NoNetwork:
+    def match(self, *a):
+        return None
+
+
+def paths_of(xy, *seqs):
+    data = type("D", (), {"names": {}, "xy": xy})
+    routes = [{"id": chr(65 + i), "seq": s.split()} for i, s in enumerate(seqs)]
+    hm.with_engine(hm.engine("blocks"), lambda: hm.expand_via_pdf(routes, NoNetwork(), data))
+    return [" ".join(r["path"]) for r in routes]
+
+
+def test_a_loop_train_passes_its_last_stops_on_the_way_out():
+    """Waterloo-Hounslow loop: out non-stop through Putney and Barnes, round, and home calling at both."""
+    xy = {k: (i * 1000, j * 1000) for k, i, j in [("wat", 0, 0), ("clj", 3, 0), ("wnt", 4, 0), ("put", 5, 0), ("bar", 6, 0),
+          ("mor", 7, 0), ("ric", 9, 0), ("twi", 10, -1), ("hou", 9, 2), ("bre", 8, 2), ("chi", 7, 1)]}
+    got = paths_of(xy, "wat clj mor ric twi hou bre chi bar put wnt", "wat clj wnt put bar mor ric")
+    assert got[0] == "wat clj wnt put bar mor ric twi hou bre chi bar put wnt"
+
+
+def test_a_real_reversal_passes_the_station_before_it_twice():
+    """Eastbourne: non-stop through Hampden Park, reverse, and call at Hampden Park on the way back."""
+    xy = dict(lew=(-20000, 0), pol=(0, 0), hmd=(3000, 0), ebn=(6000, 0), bex=(15000, 6000))
+    got = paths_of(xy, "lew pol ebn hmd bex", "lew pol hmd ebn")
+    assert got[0] == "lew pol hmd ebn hmd bex"
+
+
+def test_no_guessed_name_match_without_coordinates():
+    import nr_route_map as nrm
+    net = nrm.Network.__new__(nrm.Network)
+    node = {"id": 1, "x": 0, "y": 0, "name": "Mossley", "station": True}
+    net.node, net.index, net.anchors, net.un_ids = {1: node}, {nrm.norm("Mossley"): {1: node}}, None, []
+    net.adj = {1: {}}
+    data = type("D", (), {"xy": {}})
+    assert net.match("MOSLEY", "Mosley", data) is None and net.match("MSL", "Mossley", data) == 1
+
+
+def clapham(n_main, n_branch):
+    """Main-line routes straight on through j, branch routes turning off there, and a loop train out by the branch
+    and back by the main line."""
+    xy = dict(hub=(0, 0), j=(-2000, -2000), m1=(-4000, -4000), m2=(-6000, -6000), b1=(-5000, -2000),
+              b2=(-8000, -2000), k=(-8000, -5000))
+    services = [("L", "hub j b1 b2 k m2 m1 j hub", 2)]
+    for i in range(n_main):
+        xy["e%d" % i] = (-9000 + 900 * i, -9000 - 300 * i)
+        services.append(("M%d" % i, "hub j m1 m2 e%d" % i, 2))
+    for i in range(n_branch):
+        xy["w%d" % i] = (-11000, -2500 + 900 * i)
+        services.append(("W%d" % i, "hub j b1 b2 w%d" % i, 2))
+    return xy, services
+
+
+def test_main_line_runs_straight_through_a_junction(tmp_path, monkeypatch):
+    """Clapham Junction from Waterloo: the loop train has to cross a line somewhere, and the whole main line
+    sidestepped at the junction to save that one crossing."""
+    data = toy_data(tmp_path, *clapham(8, 1))
+    _svg, routes, _sp, report, _ = build(data, "hub", "blocks", monkeypatch)
+    assert len(routes) == 10
+    assert report["wobbles"] == 0

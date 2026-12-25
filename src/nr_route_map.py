@@ -113,7 +113,9 @@ class Network:
                 near = [n for n in near if math.hypot(n["x"] - pred[0], n["y"] - pred[1]) < 60]
             if pred is not None or len(near) == 1:
                 cands = near
-        if not cands:
+        if not cands and pred is not None:
+            # a near-miss of the name is only trusted where the station should be: with no coordinates to check it,
+            # "Mosley" (Moseley Village, Birmingham) became Mossley, near Manchester
             keys = list(self.index)
             for k in difflib.get_close_matches(norm(name), keys, n=3, cutoff=0.9):
                 cands += list(self.index[k].values())
